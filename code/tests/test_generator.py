@@ -11,19 +11,26 @@ from app.clients.storage_client import (
     StorageNotFoundError,
     StorageOperationError,
 )
+from app.core.config import settings
 from app.models.aimbom import AIMBOM
 from app.models.requests import GenerationMetadata
 from app.services.generator import (
     AIMBOMGenerator,
     GeneratorGenerationError,
     GeneratorInvalidReportError,
+    GeneratorInvalidUpdateError,
     GeneratorMissingReportError,
     GeneratorSigningError,
     GeneratorStorageError,
     GeneratorUploadRejectedError,
 )
-from app.services.signing import SigningError, TrustListError, verify_report
-from app.utils.utils import ReportComment, ReportType
+from app.services.signing import (
+    SigningError,
+    TrustListError,
+    sign_report,
+    verify_report,
+)
+from app.utils.utils import REPORT_TO_COMMENT, ReportComment, ReportType
 from fastapi.encoders import jsonable_encoder
 
 from tests.signing_utils import sign_with_foreign_key
@@ -38,6 +45,7 @@ from tests.utils import (
     get_generation_metadata,
     get_generation_metadata_deprecation,
     get_generation_metadata_deprecation_gadgets_only,
+    get_generation_metadata_deprecation_unchanged,
     get_generation_metadata_deprecation_with_gadgets,
     load_json,
 )
@@ -522,3 +530,120 @@ async def test_update_downloads_previous_aimbom_and_reports_concurrently():
     aimbom = await AIMBOMGenerator(storage).generate(GenerationMetadata(**metadata))
 
     assert isinstance(aimbom, AIMBOM)
+
+
+@pytest.mark.anyio
+async def test_update_rebuilds_metadata():
+    previous_aimbom = AIMBOM(**load_json(AIMBOMS_DIR / "aimbom.json"))
+
+    aimbom = await AIMBOMGenerator(create_new_mock_storage()).generate(
+        GenerationMetadata(
+            **get_generation_metadata_deprecation(MODEL_UUID, MODEL_VERSION)
+        ),
+    )
+
+    # The metadata is built for this version, not copied from the previous one.
+    assert aimbom.metadata.timestamp > previous_aimbom.metadata.timestamp
+    assert [tool.version for tool in aimbom.metadata.tools] == [settings.VERSION]
+    assert aimbom.metadata.component == previous_aimbom.metadata.component
+
+
+@pytest.mark.anyio
+async def test_update_validates_unchanged_reports():
+    # Unchanged reports are downloaded and validated too, so the updated
+    # AIMBOM never vouches for a report STRAE didn't check.
+    storage = create_new_mock_storage()
+    storage.save_aimbom = AsyncMock()
+    storage.data[f"reports/{MODEL_UUID}/{MODEL_VERSION}/datasets_report.json"] = {
+        "invalid": "schema"
+    }
+
+    with pytest.raises(GeneratorInvalidReportError):
+        await AIMBOMGenerator(storage).generate(
+            GenerationMetadata(
+                **get_generation_metadata_deprecation(MODEL_UUID, MODEL_VERSION)
+            ),
+        )
+
+    storage.save_aimbom.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "updated",
+    [
+        # Nothing changed since the previous AIMBOM.
+        (),
+        # An assessment report always changes together with a risk report.
+        ("assessment_report",),
+        ("risk_report",),
+        ("assessment_report", "gadgets_report"),
+    ],
+)
+async def test_update_with_disallowed_changed_reports_is_rejected(updated):
+    storage = create_new_mock_storage()
+    storage.save_aimbom = AsyncMock()
+    metadata = get_generation_metadata_deprecation_unchanged(MODEL_UUID, MODEL_VERSION)
+    for report_type in updated:
+        metadata["reports"][report_type] = {
+            "filename": f"{report_type}_updated.json",
+            "download_url": f"reports/{MODEL_UUID}/{MODEL_VERSION}/{report_type}_updated.json",
+        }
+
+    with pytest.raises(GeneratorInvalidUpdateError, match="must be one of"):
+        await AIMBOMGenerator(storage).generate(GenerationMetadata(**metadata))
+
+    storage.save_aimbom.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "report_type",
+    [
+        report_type
+        for report_type in ReportType
+        if report_type
+        not in (ReportType.ASSESSMENTS, ReportType.RISK_REPORT, ReportType.GADGETS)
+    ],
+)
+async def test_update_with_changed_non_updatable_report_is_rejected(report_type):
+    # A report the previous AIMBOM doesn't reference counts as changed.
+    storage = create_new_mock_storage()
+    previous_url = f"aimboms/{MODEL_UUID}/{MODEL_VERSION}/aimbom.json"
+    previous = load_json(AIMBOMS_DIR / "aimbom.json")
+    del previous["signature"]
+    previous["externalReferences"] = [
+        ref
+        for ref in previous["externalReferences"]
+        if ref["comment"] != REPORT_TO_COMMENT[report_type]
+    ]
+    storage.data[previous_url] = sign_report(previous)
+
+    with pytest.raises(GeneratorInvalidUpdateError, match=report_type.value):
+        await AIMBOMGenerator(storage).generate(
+            GenerationMetadata(
+                **get_generation_metadata_deprecation(MODEL_UUID, MODEL_VERSION)
+            ),
+        )
+
+
+@pytest.mark.anyio
+async def test_update_of_another_models_aimbom_is_rejected():
+    # The previous AIMBOM must describe the model of the AI model info report,
+    # so an AIMBOM can't continue another model's lineage.
+    storage = create_new_mock_storage()
+    storage.save_aimbom = AsyncMock()
+    previous_url = f"aimboms/{MODEL_UUID}/{MODEL_VERSION}/aimbom.json"
+    previous = load_json(AIMBOMS_DIR / "aimbom.json")
+    del previous["signature"]
+    previous["metadata"]["component"]["name"] = "AnotherModel"
+    storage.data[previous_url] = sign_report(previous)
+
+    with pytest.raises(GeneratorInvalidUpdateError, match="metadata.component"):
+        await AIMBOMGenerator(storage).generate(
+            GenerationMetadata(
+                **get_generation_metadata_deprecation(MODEL_UUID, MODEL_VERSION)
+            ),
+        )
+
+    storage.save_aimbom.assert_not_awaited()

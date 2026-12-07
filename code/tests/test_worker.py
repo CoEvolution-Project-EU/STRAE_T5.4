@@ -138,11 +138,44 @@ async def test_updated_event_missing_aimbom_report_is_committed_and_skipped():
         [
             base_event(
                 event="updated-aimbom-requested",
-                changedReports={
-                    "assessment_report": {"download_url": "reports/x/1.0/a.json"}
-                },
+                reports=get_generation_metadata(MODEL_UUID, MODEL_VERSION)["reports"],
             )
         ]
+    )
+    generator = make_generator()
+
+    await run_generation(consumer, generator)
+
+    assert consumer.commit_calls == 1
+    generator.generate.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_updated_event_with_null_aimbom_report_is_committed_and_skipped():
+    reports = dict(get_generation_metadata(MODEL_UUID, MODEL_VERSION)["reports"])
+    reports["aimbom_report"] = None
+    consumer = FakeConsumer(
+        [base_event(event="updated-aimbom-requested", reports=reports)]
+    )
+    generator = make_generator()
+
+    await run_generation(consumer, generator)
+
+    assert consumer.commit_calls == 1
+    generator.generate.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_updated_event_with_only_changed_reports_is_committed_and_skipped():
+    # Updates carry every report, like new generations.
+    metadata = get_generation_metadata_deprecation(MODEL_UUID, MODEL_VERSION)
+    reports = {
+        "aimbom_report": metadata["previous_aimbom"],
+        "assessment_report": metadata["reports"]["assessment_report"],
+        "risk_report": metadata["reports"]["risk_report"],
+    }
+    consumer = FakeConsumer(
+        [base_event(event="updated-aimbom-requested", reports=reports)]
     )
     generator = make_generator()
 
@@ -185,14 +218,14 @@ async def test_valid_new_event_calls_generator_and_commits():
 @pytest.mark.anyio
 async def test_valid_updated_event_calls_generator_and_commits():
     metadata = get_generation_metadata_deprecation(MODEL_UUID, MODEL_VERSION)
-    changed_reports = dict(metadata["reports"])
-    changed_reports["aimbom_report"] = metadata["previous_aimbom"]
+    reports = dict(metadata["reports"])
+    reports["aimbom_report"] = metadata["previous_aimbom"]
 
     consumer = FakeConsumer(
         [
             base_event(
                 event="updated-aimbom-requested",
-                changedReports=changed_reports,
+                reports=reports,
             )
         ]
     )

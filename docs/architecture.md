@@ -14,13 +14,15 @@ The AIMBOM generation process is responsible for transforming validated reports 
 
 ### AIMBOM Deprecation Flow
 
-When a model UUID and version already has an AIMBOM associated with it, STRAE does not generate a new AIMBOM from scratch. Instead, the generation metadata carries a `previous_aimbom` reference alongside the updated reports:
+When a model UUID and version already has an AIMBOM associated with it, STRAE generates a new version of that AIMBOM. Every AIMBOM, new or updated, is built from all the reports with the same generation flow; an update also carries a `previous_aimbom` reference:
 
-1. If `previous_aimbom` is present in the generation metadata, the generator downloads the previous AIMBOM instead of re-fetching every report. The previous AIMBOM must pass [report validation](#report-validation) (schema, model and signature), so that STRAE never re-signs an AIMBOM that was changed after it was signed.
-2. Only the changed reports are downloaded and validated. The assessment report and the risk report are required, and an updated gadgets report may optionally be included. Any other report is rejected. The previous AIMBOM and the changed reports are downloaded concurrently; the previous AIMBOM is validated once both downloads are done.
-3. The generator copies the previous AIMBOM, increments its version, and updates the external references that point to the changed report(s). If no gadgets report is provided, the previous `Gadget List` reference is kept. The AIMBOM keeps the same serial number as the previous version, so it is identifiable as an update rather than a new artifact.
-4. The updated AIMBOM is re-signed and re-validated against the CycloneDX schema before being stored.
-5. If `previous_aimbom` is absent, STRAE falls back to the standard generation flow, retrieving and validating all required reports to build a new AIMBOM.
+1. The previous AIMBOM and all seven reports are downloaded concurrently. The previous AIMBOM must pass [report validation](#report-validation) (schema, model and signature) and be signed by CoEvolution, and so must every report, changed or not.
+2. The previous AIMBOM's `metadata.component` must match the AI model info report, so an AIMBOM can't continue another model's lineage.
+3. The reports that changed are found by comparing each report's BOM-Link (`urn:cdx:{uuid}/{version}`) with the previous AIMBOM's external reference for its report type. They must be the assessment and risk reports, the gadgets report alone, or all three (`ALLOWED_UPDATED_REPORT_SETS`). An update in which no report changed, or any other report changed, is rejected (`422`).
+4. The AIMBOM is built from the reports, like a new AIMBOM, with fresh metadata (`timestamp`, `tools`). It keeps the previous AIMBOM's serial number, with its version + 1, so it is identifiable as an update rather than a new artifact.
+5. The AIMBOM is signed, validated and stored, like a new AIMBOM.
+
+Since every report is validated again, an update fails if a report that did not change no longer passes validation, for example after a report model or trust list change.
 
 This allows the CoEvolution Hub to keep a single AIMBOM lineage per model, with each update producing a new version rather than a disconnected artifact.
 
@@ -34,7 +36,7 @@ Every report used for generation, and the generated AIMBOM itself, is validated 
 
 4. **Signer:** the SHA-256 of the signing certificate's public key is looked up in the trust list (`TRUSTED_KEYS_PATH`), which lists every key STRAE signs, or has signed, with. A valid signature from a key that is not in the list is not an error, but the document is not *signed by CoEvolution*. The certificate's validity dates are not checked: documents signed before a certificate expired, or before a key was retired, still verify.
 
-If an input report fails any of these checks, or is not signed by CoEvolution, generation is rejected (`422` from `/api/generate`; the Kafka event is logged and committed). The previous AIMBOM of an update must be signed by CoEvolution too, since the new version is a re-signed copy of it. The unchanged reports it links to are not checked again. If the generated AIMBOM fails these checks, generation fails with an internal error. If the trust list can't be loaded, generation fails like a signing material error (`500`; the Kafka event is dropped for replay).
+If an input report fails any of these checks, or is not signed by CoEvolution, generation is rejected (`422` from `/api/generate`; the Kafka event is logged and committed). The previous AIMBOM of an update must be signed by CoEvolution too, since the new version continues its serial number and is compared with its external references. If the generated AIMBOM fails these checks, generation fails with an internal error. If the trust list can't be loaded, generation fails like a signing material error (`500`; the Kafka event is dropped for replay).
 
 Before signing, STRAE also checks that the signing certificate is within its validity dates and that its key is in the trust list. Otherwise it refuses to sign (`500` from `/api/sign` and `/api/generate`; the Kafka event is logged as `request dropped` for replay). See [Rotating the signing key/certificate](deployment.md#rotating-the-signing-keycertificate).
 
@@ -211,13 +213,14 @@ Every message is committed once it has been processed, whether it succeeded or n
 The generation handler branches on the event's `event` field:
 
 - For a new AIMBOM request, the reports to use are read from the event's `reports` field.
-- For an `updated-aimbom-requested` event, an existing AIMBOM should be deprecated/updated instead. The event's `changedReports` contains a reference to the previous AIMBOM (`aimbom_report`) plus the reports that changed; the handler extracts `aimbom_report` as `previous_aimbom` and passes the remaining changed reports to the generator, which produces a new, incremented version of the AIMBOM.
+- For a new AIMBOM request, `reports.aimbom_report` must be `null` (or absent).
+- For an `updated-aimbom-requested` event, an existing AIMBOM should be deprecated/updated instead. The event's `reports` contains the full report set, like a new AIMBOM request (the latest signed version of each report, whether it changed or not), and `reports.aimbom_report` is the previous AIMBOM: the latest completed AIMBOM of the model version. The handler extracts `aimbom_report` as `previous_aimbom`, and the generator produces a new, incremented version of the AIMBOM (see [AIMBOM Deprecation Flow](#aimbom-deprecation-flow)).
 
 Processing flow:
 
 1. Consume message from the `strae` topic
 2. Validate payload (`model_uuid`, `version`)
-3. Determine event type and derive `previous_aimbom`/`reports` from `reports` (new AIMBOM) or `changedReports` (AIMBOM update)
+3. Determine event type and derive `previous_aimbom` (`reports.aimbom_report`, for an AIMBOM update) and the reports from `reports`
 4. Retrieve the required reports (and previous AIMBOM, if any) via the orchestrator API
 5. Execute AIMBOM generation or update
 6. Store the generated/updated AIMBOM in the security assurance pool
