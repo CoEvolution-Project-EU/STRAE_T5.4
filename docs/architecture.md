@@ -160,10 +160,10 @@ STRAE is organized as a modular FastAPI application with a clear separation betw
 
 ## Request and Processing Flow
 
-1. A client submits a generation request through the API with generation metadata: the model UUID and version, a set of report references and, optionally, a reference to a previous AIMBOM for that model.
+1. A client submits a generation request through the API with generation metadata: the model UUID and version, references to all the reports and, optionally, a reference to the previous AIMBOM for that model.
 2. The application downloads the referenced reports (and the previous AIMBOM, if provided) from the configured storage/orchestrator source.
 3. Each report is validated for schema compliance, completeness, and signature integrity before being used in AIMBOM generation (see [Report Validation](#report-validation)).
-4. The generator either builds a new AIMBOM from the validated reports, or, if a previous AIMBOM was supplied, produces an updated version of it that reflects the changed reports. The output is signed in both cases.
+4. The generator builds the AIMBOM from the validated reports. If a previous AIMBOM was supplied, it first checks that it describes the same model and that the changed reports are an allowed combination, and the new AIMBOM keeps its serial number with its version + 1 (see [AIMBOM Deprecation Flow](#aimbom-deprecation-flow)). The output is signed in both cases.
 5. The resulting AIMBOM is stored in the Security Assurance Pool.
 
 ## API Endpoints
