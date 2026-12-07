@@ -29,9 +29,10 @@ from app.models.aimbom import (
 from app.models.requests import GenerationMetadata
 from app.services import signing, validator
 from app.utils.utils import (
+    ALLOWED_UPDATED_REPORT_SETS,
+    COMMENT_TO_REPORT,
     REPORT_TO_COMMENT,
     REPORT_TYPES,
-    UPDATABLE_REPORT_TYPES,
     BOMType,
     ReportModel,
     ReportType,
@@ -58,6 +59,15 @@ class GeneratorInvalidReportError(GeneratorError):
     """Raised when a fetched report or the previous AIMBOM fails CycloneDX
     schema or report model validation, has a missing or invalid signature,
     or is not signed by CoEvolution.
+    """
+
+    pass
+
+
+class GeneratorInvalidUpdateError(GeneratorInvalidReportError):
+    """Raised when the reports can't update the previous AIMBOM: the reports
+    that changed since the previous AIMBOM are not one of
+    `ALLOWED_UPDATED_REPORT_SETS`.
     """
 
     pass
@@ -131,6 +141,8 @@ class AIMBOMGenerator:
             generation_metadata.version,
         )
 
+        previous_aimbom: AIMBOM | None = None
+
         if generation_metadata.previous_aimbom is not None:
             logger.info(
                 "Previous AIMBOM exists for model_uuid=%s, model_version=%s. "
@@ -139,10 +151,10 @@ class AIMBOMGenerator:
                 generation_metadata.version,
             )
 
-            # Download the previous AIMBOM and the updated reports for the given
-            # model UUID and version. They don't depend on each other, so they are
-            # downloaded concurrently. If both fail, the first error raised wins.
-            raw_previous_aimbom, new_raw_reports = await asyncio.gather(
+            # Download the previous AIMBOM and the reports. They don't depend
+            # on each other, so they are downloaded concurrently. If both
+            # fail, the first error raised wins.
+            raw_previous_aimbom, raw_reports = await asyncio.gather(
                 self._get_previous_aimbom(
                     generation_metadata.previous_aimbom.download_url,
                 ),
@@ -154,23 +166,6 @@ class AIMBOMGenerator:
             # would hold up the report downloads.
             previous_aimbom = self._validate_previous_aimbom(raw_previous_aimbom)
 
-            # Validate the updated reports. Which updatable reports changed is taken
-            # from the request (see ALLOWED_UPDATED_REPORT_SETS for the accepted
-            # combinations), so a requested report that fails to download is
-            # reported as missing.
-            report_types = tuple(
-                t
-                for t in UPDATABLE_REPORT_TYPES
-                if getattr(generation_metadata.reports, t.value) is not None
-            )
-            new_reports = self._validate_reports(new_raw_reports, report_types)
-
-            # Create a new updated AIMBOM with the updated reports and increment the version number.
-            aimbom = await self._create_updated_aimbom(
-                previous_aimbom,
-                new_reports,
-            )
-
         else:
             logger.info(
                 "No previous AIMBOM exists for model_uuid=%s, model_version=%s. "
@@ -179,13 +174,18 @@ class AIMBOMGenerator:
                 generation_metadata.version,
             )
 
-            # Fetch reports from the storage backend using the provided model UUID, version and generation metadata.
             raw_reports = await self._fetch_raw_reports(generation_metadata)
 
-            # Validate and parse each retrieved report, ensuring they are compliant with the CycloneDX schema
-            # and our specific report models.
-            reports = self._validate_reports(raw_reports, REPORT_TYPES)
-            aimbom = self._create_aimbom_from_reports(reports)
+        # Validate and parse every report, ensuring they are compliant with the
+        # CycloneDX schema and our report models. An update validates every
+        # report too, so the new AIMBOM never references a report STRAE did
+        # not check.
+        reports = self._validate_reports(raw_reports, REPORT_TYPES)
+
+        if previous_aimbom is not None:
+            self._check_update(previous_aimbom, reports)
+
+        aimbom = self._create_aimbom_from_reports(reports, previous_aimbom)
 
         # Save the generated AIMBOM to the configured storage backend (MinIO or Orchestrator).
         await self._save_aimbom(
@@ -263,9 +263,10 @@ class AIMBOMGenerator:
     def _validate_previous_aimbom(self, raw_previous_aimbom: Dict) -> AIMBOM:
         """Validate the previous AIMBOM and verify its signature.
 
-        This is needed because the updated AIMBOM is signed by STRAE and would
-        otherwise vouch for the previous AIMBOM's content. For the same reason,
-        the previous AIMBOM must be signed by CoEvolution.
+        The updated AIMBOM continues the previous AIMBOM's serial number and
+        version, and which reports changed is taken from its external
+        references, so the previous AIMBOM must not have been changed after it
+        was signed, and must be signed by CoEvolution.
 
         Args:
             raw_previous_aimbom: The previous AIMBOM as parsed JSON.
@@ -301,49 +302,57 @@ class AIMBOMGenerator:
 
         return previous_aimbom
 
-    async def _create_updated_aimbom(
+    def _check_update(
         self,
         previous_aimbom: AIMBOM,
-        new_reports: Dict[ReportType, ReportModel],
-    ) -> AIMBOM:
-        """Create an updated AIMBOM based on the previous AIMBOM and the changed reports.
+        reports: Dict[ReportType, ReportModel],
+    ) -> None:
+        """Check that the reports can update the previous AIMBOM.
+
+        The reports that changed are found by comparing each report's BOM-Link
+        with the previous AIMBOM's external reference for that report type. They
+        must be one of `ALLOWED_UPDATED_REPORT_SETS`: e.g. an assessment report
+        always changes together with a risk report, and an update with no
+        changed report is rejected. The AI model info report may never change,
+        so a previous AIMBOM of another model is rejected too.
 
         Args:
-            previous_aimbom: The previous `AIMBOM` instance.
-            new_reports: Mapping of `ReportType` to the new report to include
-                in the updated AIMBOM, for each report that changed.
+            previous_aimbom: The validated previous `AIMBOM`.
+            reports: Mapping of `ReportType` to validated report model
+                instances, for every report type.
+
+        Raises:
+            GeneratorInvalidUpdateError: If the changed reports are not an
+                allowed combination.
         """
-        # Create a new updated AIMBOM with the updated reports and increment the version number.
-        # NOTE: The new AIMBOM will have the same serial number as the previous AIMBOM, but the version will be incremented.
 
-        aimbom = previous_aimbom.model_copy()
-        aimbom.version += 1
-
-        # Replace the external reference for each changed report with one
-        # pointing at its new version.
-        changed_comments = {
-            REPORT_TO_COMMENT.get(report_type.value) for report_type in new_reports
+        previous_links = {
+            COMMENT_TO_REPORT[ref.comment]: ref.url
+            for ref in previous_aimbom.external_references
+            if ref.comment in COMMENT_TO_REPORT
         }
-        aimbom.external_references = [
-            ref
-            for ref in aimbom.external_references
-            if ref.comment not in changed_comments
-        ] + [
-            ExternalReference(
-                type="bom",
-                url=bom_link(report.serial_number, report.version),
-                comment=REPORT_TO_COMMENT.get(report_type.value),
+
+        changed = frozenset(
+            report_type
+            for report_type, report in reports.items()
+            if previous_links.get(report_type)
+            != bom_link(report.serial_number, report.version)
+        )
+
+        logger.info(
+            "Reports changed since the previous AIMBOM: %s",
+            sorted(t.value for t in changed),
+        )
+
+        if changed not in ALLOWED_UPDATED_REPORT_SETS:
+            allowed = [
+                sorted(report_type.value for report_type in allowed_set)
+                for allowed_set in ALLOWED_UPDATED_REPORT_SETS
+            ]
+            raise GeneratorInvalidUpdateError(
+                "Reports changed since the previous AIMBOM must be one of "
+                f"{allowed}, got: {sorted(t.value for t in changed)}"
             )
-            for report_type, report in new_reports.items()
-        ]
-
-        # Replace the old signature with a new signature for the updated AIMBOM.
-        aimbom = self._sign_aimbom(aimbom)
-
-        # Validate the generated AIMBOM against the CycloneDX schema to ensure it is compliant.
-        self._validate_aimbom(aimbom)
-
-        return aimbom
 
     async def _fetch_raw_reports(
         self,
@@ -601,12 +610,17 @@ class AIMBOMGenerator:
             raise GeneratorGenerationError(f"Failed to sign AIMBOM: {str(e)}") from e
 
     def _create_aimbom_from_reports(
-        self, reports: Dict[ReportType, ReportModel]
+        self,
+        reports: Dict[ReportType, ReportModel],
+        previous_aimbom: AIMBOM | None = None,
     ) -> AIMBOM:
         """Construct an `AIMBOM` object from validated reports.
 
         Args:
             reports: Mapping of `ReportType` to validated report model instances.
+            previous_aimbom: For an update, the previous `AIMBOM`: the new
+                AIMBOM keeps its serial number, with its version + 1. A new
+                AIMBOM gets a fresh serial number, at version 1.
 
         Returns:
             A signed and validated `AIMBOM` instance.
@@ -619,13 +633,16 @@ class AIMBOMGenerator:
         metadata = self._build_metadata(reports)
         external_references = self._build_external_references(reports)
 
-        # Create the AIMBOM
+        # Create the AIMBOM. An update keeps the previous AIMBOM's serial
+        # number, with its version + 1.
         try:
             aimbom = AIMBOM(
                 bom_format="CycloneDX",
                 spec_version="1.7",
-                serial_number=f"urn:uuid:{str(uuid.uuid4())}",
-                version=1,
+                serial_number=previous_aimbom.serial_number
+                if previous_aimbom
+                else f"urn:uuid:{str(uuid.uuid4())}",
+                version=previous_aimbom.version + 1 if previous_aimbom else 1,
                 metadata=metadata,
                 external_references=external_references,
             )
@@ -692,7 +709,7 @@ class AIMBOMGenerator:
             ) from e
         # A 409, another 4xx or an S3 error: retrying won't fix it. A 409 is
         # not "already saved" here, unlike for signed reports: each AIMBOM has
-        # a fresh serial number, so it was not stored.
+        # a fresh serial number or version, so it was not stored.
         except StorageError as e:
             logger.error("Error saving AIMBOM: %s", e)
             raise GeneratorGenerationError(f"Failed to save AIMBOM: {e}") from e

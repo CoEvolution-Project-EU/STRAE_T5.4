@@ -107,16 +107,11 @@ REPORT_TYPES = (
 )
 
 
-# Report types that may change when updating (deprecating) an existing AIMBOM.
-UPDATABLE_REPORT_TYPES = (
-    ReportType.ASSESSMENTS,
-    ReportType.GADGETS,
-    ReportType.RISK_REPORT,
-)
-
-# The exact combinations of changed reports accepted when updating (deprecating)
+# The exact combinations of reports that may change when updating (deprecating)
 # an existing AIMBOM: an assessment report always comes with a risk report, and
-# a gadgets report may change on its own or together with both of them.
+# a gadgets report may change on its own or together with both of them. The
+# changed reports are found by comparing the reports with the previous AIMBOM's
+# external references.
 ALLOWED_UPDATED_REPORT_SETS = (
     frozenset({ReportType.ASSESSMENTS, ReportType.RISK_REPORT}),
     frozenset({ReportType.GADGETS}),

@@ -26,17 +26,14 @@ def _extract_previous_aimbom_and_reports(
 ) -> tuple[dict | None, dict]:
     """Derive the `previous_aimbom` and `reports` payloads from a raw Kafka event.
 
-    For an `updated-aimbom-requested` event, the previous AIMBOM reference is
-    read from `changedReports.aimbom_report` and the remaining entries of
-    `changedReports` are used as the changed reports. For any other event
-    type, `reports` is used directly and there is no previous AIMBOM.
+    Both event types carry every report in `reports`. For an
+    `updated-aimbom-requested` event, `reports.aimbom_report` is the previous
+    AIMBOM and is returned as `previous_aimbom`. For any other event type, it
+    must be `null` (or absent), since no AIMBOM exists yet.
 
     This only checks the structural shape needed to build a
-    `GenerationMetadata` instance (e.g. that `aimbom_report` is present, so
-    it can be popped out as `previous_aimbom`). Whether the *right* reports
-    are present for an update (the assessment and risk reports, the gadgets
-    report alone, or all three) is enforced by
-    `GenerationMetadata` itself.
+    `GenerationMetadata` instance. That every report is present is enforced
+    by `GenerationMetadata` itself.
 
     Args:
         event: The raw, JSON-decoded Kafka event.
@@ -50,43 +47,32 @@ def _extract_previous_aimbom_and_reports(
             required for its declared event type.
     """
 
-    if event.get("event") == settings.UPDATED_AIMBOM_EVENT:
-        changed_reports = event.get("changedReports")
+    reports = event.get("reports")
 
-        if (
-            not isinstance(changed_reports, dict)
-            or "aimbom_report" not in changed_reports
-        ):
+    if not isinstance(reports, dict):
+        raise WorkerInvalidPayloadError("Event requires a 'reports' field")
+
+    previous_aimbom = reports.get("aimbom_report")
+
+    if event.get("event") == settings.UPDATED_AIMBOM_EVENT:
+        if previous_aimbom is None:
             raise WorkerInvalidPayloadError(
                 f"'{settings.UPDATED_AIMBOM_EVENT}' event requires a "
-                "'changedReports.aimbom_report' field"
+                "'reports.aimbom_report' field"
             )
 
-        # Copy to avoid mutating the original Kafka message value.
-        changed_reports = dict(changed_reports)
-        previous_aimbom = changed_reports.pop("aimbom_report")
-        reports = changed_reports
-    else:
-        previous_aimbom = None
-        reports = event.get("reports")
+    # The orchestrator includes an `aimbom_report: null` placeholder in
+    # new-generation requests, since no AIMBOM exists yet. A non-null value
+    # has no meaning for a new generation, so reject it explicitly.
+    elif previous_aimbom is not None:
+        raise WorkerInvalidPayloadError(
+            "'reports.aimbom_report' must be null for a new "
+            f"generation; use a '{settings.UPDATED_AIMBOM_EVENT}' "
+            "event to update an existing AIMBOM"
+        )
 
-        if not isinstance(reports, dict):
-            raise WorkerInvalidPayloadError("Event requires a 'reports' field")
-
-        # The orchestrator includes an `aimbom_report: null` placeholder in
-        # new-generation requests, since no AIMBOM exists yet. Drop it so it
-        # isn't rejected as an unknown report. A non-null value has no
-        # meaning for a new generation, so reject it explicitly.
-        if "aimbom_report" in reports:
-            if reports["aimbom_report"] is not None:
-                raise WorkerInvalidPayloadError(
-                    "'reports.aimbom_report' must be null for a new "
-                    f"generation; use a '{settings.UPDATED_AIMBOM_EVENT}' "
-                    "event to update an existing AIMBOM"
-                )
-
-            # Copy to avoid mutating the original Kafka message value.
-            reports = {k: v for k, v in reports.items() if k != "aimbom_report"}
+    # Copy to avoid mutating the original Kafka message value.
+    reports = {k: v for k, v in reports.items() if k != "aimbom_report"}
 
     return previous_aimbom, reports
 

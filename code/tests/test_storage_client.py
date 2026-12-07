@@ -12,7 +12,6 @@ from tests.utils import (
     MODEL_VERSION,
     Rendezvous,
     get_generation_metadata,
-    get_generation_metadata_deprecation,
     get_url_for_report_type,
 )
 
@@ -49,18 +48,6 @@ async def test_get_reports_concurrently_downloads_all_reports_at_once():
         }
         for report_type in ReportType
     }
-
-
-@pytest.mark.anyio
-async def test_get_reports_concurrently_leaves_out_reports_without_metadata():
-    storage = RendezvousStorage(Rendezvous(2))
-    metadata = GenerationMetadata(
-        **get_generation_metadata_deprecation(MODEL_UUID, MODEL_VERSION)
-    )
-
-    reports = await get_reports_concurrently(storage, metadata)
-
-    assert set(reports) == {"assessment_report", "risk_report"}
 
 
 @pytest.mark.anyio
