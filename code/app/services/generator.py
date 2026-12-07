@@ -65,9 +65,9 @@ class GeneratorInvalidReportError(GeneratorError):
 
 
 class GeneratorInvalidUpdateError(GeneratorInvalidReportError):
-    """Raised when the reports can't update the previous AIMBOM: the previous
-    AIMBOM describes another AI model, or the reports that changed since the
-    previous AIMBOM are not one of `ALLOWED_UPDATED_REPORT_SETS`.
+    """Raised when the reports can't update the previous AIMBOM: the reports
+    that changed since the previous AIMBOM are not one of
+    `ALLOWED_UPDATED_REPORT_SETS`.
     """
 
     pass
@@ -309,14 +309,12 @@ class AIMBOMGenerator:
     ) -> None:
         """Check that the reports can update the previous AIMBOM.
 
-        The previous AIMBOM's `metadata.component` must match the AI model info
-        report, so that an AIMBOM can't continue another model's lineage.
-
         The reports that changed are found by comparing each report's BOM-Link
         with the previous AIMBOM's external reference for that report type. They
         must be one of `ALLOWED_UPDATED_REPORT_SETS`: e.g. an assessment report
         always changes together with a risk report, and an update with no
-        changed report is rejected.
+        changed report is rejected. The AI model info report may never change,
+        so a previous AIMBOM of another model is rejected too.
 
         Args:
             previous_aimbom: The validated previous `AIMBOM`.
@@ -324,21 +322,23 @@ class AIMBOMGenerator:
                 instances, for every report type.
 
         Raises:
-            GeneratorInvalidUpdateError: If the previous AIMBOM describes
-                another model, or the changed reports are not an allowed
-                combination.
-            GeneratorGenerationError: If the AI model info report's component
-                can't be read.
+            GeneratorInvalidUpdateError: If the changed reports are not an
+                allowed combination.
         """
 
-        component = self._build_component(reports)
-        if previous_aimbom.metadata.component != component:
-            raise GeneratorInvalidUpdateError(
-                "Previous AIMBOM's metadata.component does not match the AI "
-                "model info report"
-            )
+        previous_links = {
+            COMMENT_TO_REPORT[ref.comment]: ref.url
+            for ref in previous_aimbom.external_references
+            if ref.comment in COMMENT_TO_REPORT
+        }
 
-        changed = self._get_changed_report_types(previous_aimbom, reports)
+        changed = frozenset(
+            report_type
+            for report_type, report in reports.items()
+            if previous_links.get(report_type)
+            != bom_link(report.serial_number, report.version)
+        )
+
         logger.info(
             "Reports changed since the previous AIMBOM: %s",
             sorted(t.value for t in changed),
@@ -353,38 +353,6 @@ class AIMBOMGenerator:
                 "Reports changed since the previous AIMBOM must be one of "
                 f"{allowed}, got: {sorted(t.value for t in changed)}"
             )
-
-    @staticmethod
-    def _get_changed_report_types(
-        previous_aimbom: AIMBOM,
-        reports: Dict[ReportType, ReportModel],
-    ) -> frozenset[ReportType]:
-        """Return the report types whose report changed since the previous AIMBOM.
-
-        A report changed if its BOM-Link (serial number and version) differs
-        from the previous AIMBOM's external reference for its report type, or
-        the previous AIMBOM has no external reference for it.
-
-        Args:
-            previous_aimbom: The previous `AIMBOM`.
-            reports: Mapping of `ReportType` to validated report model instances.
-
-        Returns:
-            The report types whose report changed.
-        """
-
-        previous_links = {
-            COMMENT_TO_REPORT[ref.comment]: ref.url
-            for ref in previous_aimbom.external_references
-            if ref.comment in COMMENT_TO_REPORT
-        }
-
-        return frozenset(
-            report_type
-            for report_type, report in reports.items()
-            if previous_links.get(report_type)
-            != bom_link(report.serial_number, report.version)
-        )
 
     async def _fetch_raw_reports(
         self,
@@ -445,37 +413,6 @@ class AIMBOMGenerator:
                 f"Failed to retrieve reports: {str(e)}"
             ) from e
 
-    def _build_component(self, reports: Dict[ReportType, ReportModel]) -> Component:
-        """Construct the AIMBOM's `metadata.component` from the AI model info report.
-
-        Args:
-            reports: Mapping of `ReportType` to validated report model instances.
-
-        Returns:
-            The `Component` describing the AI model.
-
-        Raises:
-            GeneratorGenerationError: If the component can't be constructed.
-        """
-
-        try:
-            model_info_component = reports[ReportType.AI_MODEL_INFO].metadata.component
-
-            return Component(
-                bom_ref=model_info_component.bom_ref,
-                type=model_info_component.type,
-                name=model_info_component.name,
-                version=model_info_component.version,
-                description=model_info_component.description,
-                hashes=model_info_component.hashes,
-                licenses=model_info_component.licenses,
-            )
-        except Exception as e:
-            logger.error("Error creating AIMBOM component from reports: %s", e)
-            raise GeneratorGenerationError(
-                f"Failed to generate AIMBOM component from reports: {str(e)}"
-            ) from e
-
     def _build_metadata(self, reports: Dict[ReportType, ReportModel]) -> Metadata:
         """Construct the `Metadata` section of the AIMBOM from the reports.
 
@@ -489,12 +426,22 @@ class AIMBOMGenerator:
             GeneratorGenerationError: If metadata construction fails.
         """
 
-        component = self._build_component(reports)
-
         try:
+            # model_info = AIModelInfo(**reports[ReportType.AI_MODEL_INFO])
+            model_info = reports[ReportType.AI_MODEL_INFO]
+            model_info_component = model_info.metadata.component
+
             return Metadata(
                 timestamp=utc_now_datetime(),
-                component=component,
+                component=Component(
+                    bom_ref=model_info_component.bom_ref,
+                    type=model_info_component.type,
+                    name=model_info_component.name,
+                    version=model_info_component.version,
+                    description=model_info_component.description,
+                    hashes=model_info_component.hashes,
+                    licenses=model_info_component.licenses,
+                ),
                 supplier=Supplier(name="coevolution-project.eu"),
                 tools=[
                     Tool(

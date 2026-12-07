@@ -17,10 +17,9 @@ The AIMBOM generation process is responsible for transforming validated reports 
 When a model UUID and version already has an AIMBOM associated with it, STRAE generates a new version of that AIMBOM. Every AIMBOM, new or updated, is built from all the reports with the same generation flow; an update also carries a `previous_aimbom` reference:
 
 1. The previous AIMBOM and all seven reports are downloaded concurrently. The previous AIMBOM must pass [report validation](#report-validation) (schema, model and signature) and be signed by CoEvolution, and so must every report, changed or not.
-2. The previous AIMBOM's `metadata.component` must match the AI model info report, so an AIMBOM can't continue another model's lineage.
-3. The reports that changed are found by comparing each report's BOM-Link (`urn:cdx:{uuid}/{version}`) with the previous AIMBOM's external reference for its report type. They must be the assessment and risk reports, the gadgets report alone, or all three (`ALLOWED_UPDATED_REPORT_SETS`). An update in which no report changed, or any other report changed, is rejected (`422`).
-4. The AIMBOM is built from the reports, like a new AIMBOM, with fresh metadata (`timestamp`, `tools`). It keeps the previous AIMBOM's serial number, with its version + 1, so it is identifiable as an update rather than a new artifact.
-5. The AIMBOM is signed, validated and stored, like a new AIMBOM.
+2. The reports that changed are found by comparing each report's BOM-Link (`urn:cdx:{uuid}/{version}`) with the previous AIMBOM's external reference for its report type. They must be the assessment and risk reports, the gadgets report alone, or all three (`ALLOWED_UPDATED_REPORT_SETS`). An update in which no report changed, or any other report changed, is rejected (`422`). Since the AI model info report may never change, an AIMBOM can't continue another model's lineage.
+3. The AIMBOM is built from the reports, like a new AIMBOM, with fresh metadata (`timestamp`, `tools`). It keeps the previous AIMBOM's serial number, with its version + 1, so it is identifiable as an update rather than a new artifact.
+4. The AIMBOM is signed, validated and stored, like a new AIMBOM.
 
 Since every report is validated again, an update fails if a report that did not change no longer passes validation, for example after a report model or trust list change.
 
@@ -163,7 +162,7 @@ STRAE is organized as a modular FastAPI application with a clear separation betw
 1. A client submits a generation request through the API with generation metadata: the model UUID and version, references to all the reports and, optionally, a reference to the previous AIMBOM for that model.
 2. The application downloads the referenced reports (and the previous AIMBOM, if provided) from the configured storage/orchestrator source.
 3. Each report is validated for schema compliance, completeness, and signature integrity before being used in AIMBOM generation (see [Report Validation](#report-validation)).
-4. The generator builds the AIMBOM from the validated reports. If a previous AIMBOM was supplied, it first checks that it describes the same model and that the changed reports are an allowed combination, and the new AIMBOM keeps its serial number with its version + 1 (see [AIMBOM Deprecation Flow](#aimbom-deprecation-flow)). The output is signed in both cases.
+4. The generator builds the AIMBOM from the validated reports. If a previous AIMBOM was supplied, it first checks that the changed reports are an allowed combination, and the new AIMBOM keeps its serial number with its version + 1 (see [AIMBOM Deprecation Flow](#aimbom-deprecation-flow)). The output is signed in both cases.
 5. The resulting AIMBOM is stored in the Security Assurance Pool.
 
 ## API Endpoints

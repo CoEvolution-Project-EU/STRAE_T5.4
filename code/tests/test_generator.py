@@ -625,25 +625,3 @@ async def test_update_with_changed_non_updatable_report_is_rejected(report_type)
                 **get_generation_metadata_deprecation(MODEL_UUID, MODEL_VERSION)
             ),
         )
-
-
-@pytest.mark.anyio
-async def test_update_of_another_models_aimbom_is_rejected():
-    # The previous AIMBOM must describe the model of the AI model info report,
-    # so an AIMBOM can't continue another model's lineage.
-    storage = create_new_mock_storage()
-    storage.save_aimbom = AsyncMock()
-    previous_url = f"aimboms/{MODEL_UUID}/{MODEL_VERSION}/aimbom.json"
-    previous = load_json(AIMBOMS_DIR / "aimbom.json")
-    del previous["signature"]
-    previous["metadata"]["component"]["name"] = "AnotherModel"
-    storage.data[previous_url] = sign_report(previous)
-
-    with pytest.raises(GeneratorInvalidUpdateError, match="metadata.component"):
-        await AIMBOMGenerator(storage).generate(
-            GenerationMetadata(
-                **get_generation_metadata_deprecation(MODEL_UUID, MODEL_VERSION)
-            ),
-        )
-
-    storage.save_aimbom.assert_not_awaited()

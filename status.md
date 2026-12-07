@@ -25,11 +25,11 @@ Last Updated: 07/12/2026
   serial number, with the previous version + 1.
 - All reports and the previous AIMBOM are downloaded and validated, so STRAE never
   signs a reference to a report it didn't check.
-- The previous AIMBOM's `metadata.component` must match the AI model info report.
 - The changed reports are found by comparing the reports with the previous
   AIMBOM's external references. They must still be the assessment and risk reports,
-  the gadgets report alone, or all three; an update with no changed report is
-  rejected (`422`).
+  the gadgets report alone, or all three; an update with no changed report, or
+  with a changed AI model info report (another model's AIMBOM), is rejected
+  (`422`).
 - `updated-aimbom-requested` events carry the full report set in `reports`, with
   the previous AIMBOM in `reports.aimbom_report`, instead of `changedReports`. The
   `/api/generate` request with `previous_aimbom` requires every report.
