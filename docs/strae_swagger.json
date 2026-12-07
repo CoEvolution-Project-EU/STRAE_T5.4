@@ -549,31 +549,29 @@
                             "filename": "previous_aimbom.json"
                         },
                         "reports": {
+                            "aimodelinfo_report": {
+                                "download_url": "reports/e6a0d3f2-085a-4a32-8844-454666b293b1/v1.0/aimodelinfo_report.json",
+                                "filename": "aimodelinfo_report.json"
+                            },
                             "assessment_report": {
                                 "download_url": "reports/e6a0d3f2-085a-4a32-8844-454666b293b1/v1.0/assessment_report_2.json",
                                 "filename": "assessment_report_2.json"
                             },
-                            "risk_report": {
-                                "download_url": "reports/e6a0d3f2-085a-4a32-8844-454666b293b1/v1.0/risk_report_2.json",
-                                "filename": "risk_report_2.json"
-                            }
-                        },
-                        "version": "v1.0"
-                    },
-                    {
-                        "model_uuid": "e6a0d3f2-085a-4a32-8844-454666b293b1",
-                        "previous_aimbom": {
-                            "download_url": "aimboms/e6a0d3f2-085a-4a32-8844-454666b293b1/v1.0/4707cbed-e4e7-4550-84bf-5e1e41c49786-v1.json",
-                            "filename": "previous_aimbom.json"
-                        },
-                        "reports": {
-                            "assessment_report": {
-                                "download_url": "reports/e6a0d3f2-085a-4a32-8844-454666b293b1/v1.0/assessment_report_2.json",
-                                "filename": "assessment_report_2.json"
+                            "datasets_report": {
+                                "download_url": "reports/e6a0d3f2-085a-4a32-8844-454666b293b1/v1.0/datasets_report.json",
+                                "filename": "datasets_report.json"
+                            },
+                            "defence_report": {
+                                "download_url": "reports/e6a0d3f2-085a-4a32-8844-454666b293b1/v1.0/defence_report.json",
+                                "filename": "defence_report.json"
+                            },
+                            "euaiact_report": {
+                                "download_url": "reports/e6a0d3f2-085a-4a32-8844-454666b293b1/v1.0/euaiact_report.json",
+                                "filename": "euaiact_report.json"
                             },
                             "gadgets_report": {
-                                "download_url": "reports/e6a0d3f2-085a-4a32-8844-454666b293b1/v1.0/gadgets_report_2.json",
-                                "filename": "gadgets_report_2.json"
+                                "download_url": "reports/e6a0d3f2-085a-4a32-8844-454666b293b1/v1.0/gadgets_report.json",
+                                "filename": "gadgets_report.json"
                             },
                             "risk_report": {
                                 "download_url": "reports/e6a0d3f2-085a-4a32-8844-454666b293b1/v1.0/risk_report_2.json",
@@ -691,78 +689,38 @@
             "Reports": {
                 "properties": {
                     "risk_report": {
-                        "anyOf": [
-                            {
-                                "$ref": "#/components/schemas/ReportDetails"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ]
+                        "$ref": "#/components/schemas/ReportDetails"
                     },
                     "assessment_report": {
-                        "anyOf": [
-                            {
-                                "$ref": "#/components/schemas/ReportDetails"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ]
+                        "$ref": "#/components/schemas/ReportDetails"
                     },
                     "defence_report": {
-                        "anyOf": [
-                            {
-                                "$ref": "#/components/schemas/ReportDetails"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ]
+                        "$ref": "#/components/schemas/ReportDetails"
                     },
                     "gadgets_report": {
-                        "anyOf": [
-                            {
-                                "$ref": "#/components/schemas/ReportDetails"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ]
+                        "$ref": "#/components/schemas/ReportDetails"
                     },
                     "aimodelinfo_report": {
-                        "anyOf": [
-                            {
-                                "$ref": "#/components/schemas/ReportDetails"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ]
+                        "$ref": "#/components/schemas/ReportDetails"
                     },
                     "euaiact_report": {
-                        "anyOf": [
-                            {
-                                "$ref": "#/components/schemas/ReportDetails"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ]
+                        "$ref": "#/components/schemas/ReportDetails"
                     },
                     "datasets_report": {
-                        "anyOf": [
-                            {
-                                "$ref": "#/components/schemas/ReportDetails"
-                            },
-                            {
-                                "type": "null"
-                            }
-                        ]
+                        "$ref": "#/components/schemas/ReportDetails"
                     }
                 },
                 "additionalProperties": false,
                 "type": "object",
+                "required": [
+                    "risk_report",
+                    "assessment_report",
+                    "defence_report",
+                    "gadgets_report",
+                    "aimodelinfo_report",
+                    "euaiact_report",
+                    "datasets_report"
+                ],
                 "title": "Reports"
             },
             "SignedFile": {

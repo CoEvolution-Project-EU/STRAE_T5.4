@@ -4,18 +4,37 @@
 
 Status: In Progress
 
-Last Updated: 20/11/2026
+Last Updated: 07/12/2026
 
 | Feature | Issue | State |
 |---------|-------|-------|
 | AIMBOM generation | | Complete |
-| AIMBOM deprecation (new versions from changed reports) | | Complete |
+| AIMBOM deprecation (new versions from all reports) | #68 | Complete |
 | Signing (JSF, ES256) | | Complete |
 | AIMBOM validation | #25 | Complete |
 | Report signing for the Orchestrator (`strae_sign_requests`) | #42 | Complete |
 | Signing certificate validity and trust list | #49 | Complete |
 
-## Latest changes (10/11/2026 - 20/11/2026)
+## Latest changes (20/11/2026 - 07/12/2026)
+
+### AIMBOM deprecation built from all reports (#68)
+
+- An updated AIMBOM is built from all the reports with the generation flow, instead
+  of copying the previous AIMBOM and swapping the changed external references. Its
+  `metadata.timestamp` and `metadata.tools` are its own, and it keeps the previous
+  serial number, with the previous version + 1.
+- All reports and the previous AIMBOM are downloaded and validated, so STRAE never
+  signs a reference to a report it didn't check.
+- The changed reports are found by comparing the reports with the previous
+  AIMBOM's external references. They must still be the assessment and risk reports,
+  the gadgets report alone, or all three; an update with no changed report, or
+  with a changed AI model info report (another model's AIMBOM), is rejected
+  (`422`).
+- `updated-aimbom-requested` events carry the full report set in `reports`, with
+  the previous AIMBOM in `reports.aimbom_report`, instead of `changedReports`. The
+  `/api/generate` request with `previous_aimbom` requires every report.
+
+## Changes (10/11/2026 - 20/11/2026)
 
 ### Signing certificate validity and trust list (#49)
 

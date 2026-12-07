@@ -103,8 +103,8 @@ async def get_reports_concurrently(
 ) -> Dict:
     """Download every report of a generation request concurrently.
 
-    Report types without metadata are left out. If any download fails, its
-    error is raised (the first one, if several fail).
+    If any download fails, its error is raised (the first one, if several
+    fail).
 
     Args:
         client: The storage client to download with.
@@ -115,13 +115,10 @@ async def get_reports_concurrently(
         Mapping of report type keys to parsed JSON report objects.
     """
 
-    download_urls = {}
-    for report_type, metadata in generation_metadata.reports.model_dump().items():
-        if metadata is None:
-            logger.warning("No metadata for report type=%s", report_type)
-            continue
-        logger.debug("Downloading report type=%s", report_type)
-        download_urls[report_type] = metadata["download_url"]
+    download_urls = {
+        report_type: metadata["download_url"]
+        for report_type, metadata in generation_metadata.reports.model_dump().items()
+    }
 
     downloaded = await asyncio.gather(
         *(client.get_file_from_url(download_url=url) for url in download_urls.values())

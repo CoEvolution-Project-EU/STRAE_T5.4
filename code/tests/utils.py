@@ -76,25 +76,29 @@ def get_generation_metadata(model_uuid: str, model_version: str):
 
 
 def get_generation_metadata_deprecation(model_uuid: str, model_version: str):
+    """An update of the fixture AIMBOM: every report, with the assessment and
+    risk reports at their updated version."""
 
-    return {
-        "model_uuid": model_uuid,
-        "version": model_version,
-        "previous_aimbom": {
-            "filename": "aimbom.json",
-            "download_url": f"aimboms/{model_uuid}/{model_version}/aimbom.json",
-        },
-        "reports": {
-            "assessment_report": {
-                "filename": "assessment_report_updated.json",
-                "download_url": f"reports/{model_uuid}/{model_version}/assessment_report_updated.json",
-            },
-            "risk_report": {
-                "filename": "risk_report_updated.json",
-                "download_url": f"reports/{model_uuid}/{model_version}/risk_report_updated.json",
-            },
-        },
+    metadata = get_generation_metadata_deprecation_unchanged(model_uuid, model_version)
+    for report_type in ("assessment_report", "risk_report"):
+        metadata["reports"][report_type] = {
+            "filename": f"{report_type}_updated.json",
+            "download_url": f"reports/{model_uuid}/{model_version}/{report_type}_updated.json",
+        }
+
+    return metadata
+
+
+def get_generation_metadata_deprecation_unchanged(model_uuid: str, model_version: str):
+    """An update of the fixture AIMBOM with the same reports it references."""
+
+    metadata = get_generation_metadata(model_uuid, model_version)
+    metadata["previous_aimbom"] = {
+        "filename": "aimbom.json",
+        "download_url": f"aimboms/{model_uuid}/{model_version}/aimbom.json",
     }
+
+    return metadata
 
 
 def get_generation_metadata_deprecation_with_gadgets(
@@ -112,11 +116,11 @@ def get_generation_metadata_deprecation_with_gadgets(
 def get_generation_metadata_deprecation_gadgets_only(
     model_uuid: str, model_version: str
 ):
-    metadata = get_generation_metadata_deprecation_with_gadgets(
-        model_uuid, model_version
-    )
-    del metadata["reports"]["assessment_report"]
-    del metadata["reports"]["risk_report"]
+    metadata = get_generation_metadata_deprecation_unchanged(model_uuid, model_version)
+    metadata["reports"]["gadgets_report"] = {
+        "filename": "gadgets_report_updated.json",
+        "download_url": f"reports/{model_uuid}/{model_version}/gadgets_report_updated.json",
+    }
 
     return metadata
 
